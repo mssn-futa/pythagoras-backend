@@ -26,9 +26,9 @@ public HTTPS --> Worker (src/index.ts, fetch)
 
 Cron Trigger (* * * * *, UTC) --> Worker scheduled() --> JobContainer "job-singleton".tick()
                    |  container actually running? yes -> ATTACH (no second start; force-stop if overdue)
-                   |                              no  -> reconcile previous run, start PYTHAGORAS_ROLE=job-probe
+                   |                              no  -> reconcile previous run, start PYTHAGORAS_ROLE=$JOB_ROLE (default outbox-once)
                    v
-                 container: python -m pythagoras.job_probe  --> exit code
+                 container: manage.py dawah_outbox --once (or the job probe)  --> exit code
                    '--> exit recorded only if the library's `stopped_with_code` state belongs to this run
 ```
 
@@ -53,7 +53,7 @@ The entrypoint takes **at most one** argument (a role) or `PYTHAGORAS_ROLE`
 |------|----------|------|
 | `web` | `gunicorn pythagoras.wsgi:application` on `$PORT` (default 8000), 2 workers x 4 threads (`WEB_CONCURRENCY` overrides workers), `--forwarder-headers ""`, `PGCONNECT_TIMEOUT` default 10 s, `exec` so SIGTERM reaches gunicorn | gunicorn |
 | `job-probe` | `timeout` around `python -m pythagoras.job_probe`: Django `check --database default`, connect, `SELECT 1`, report server major version, `pg_stat_ssl` TLS flag and `sslmode` as one JSON line. **For PostgreSQL it exits 1 unless the session uses TLS and `sslmode=verify-full`**; `JOB_PROBE_ALLOW_INSECURE_DB=yes` is a local/CI-only opt-out. Hard watchdog at `JOB_PROBE_BUDGET_SECONDS` (default 240) | 0 ok, 1 failure, 124 budget exceeded |
-| `outbox-once` | COMM-02 broadcast outbox: `timeout` around the fixed argv `python manage.py dawah_outbox --once --budget-seconds $OUTBOX_BUDGET_SECONDS` (default 240; the controller sets `JOB_BUDGET_SECONDS`). The command stops new dispatch when a bounded Resend call plus margin no longer fits, releases unused claims and exits; `timeout` (budget + 30 s, SIGTERM first) is only a backstop. Requires the COMM-02 command in the image. In the allow-list; the Cron job still starts `job-probe` until RELEASE-03 switches it (`OUTBOX_ROLE` in `src/config.ts`) | 0 ok, nonzero on error, 124 backstop |
+| `outbox-once` | COMM-02 broadcast outbox: `timeout` around the fixed argv `python manage.py dawah_outbox --once --budget-seconds $OUTBOX_BUDGET_SECONDS` (default 240; the controller sets `JOB_BUDGET_SECONDS`). The command stops new dispatch when a bounded Resend call plus margin no longer fits, releases unused claims and exits; `timeout` (budget + 30 s, SIGTERM first) is only a backstop. Requires the COMM-02 command in the image. **The Cron job's default role.** The non-secret var `JOB_ROLE` selects `outbox-once` (unset/default) or `job-probe` (first-deploy database check); any other value makes the tick log `job_misconfigured` and start nothing | 0 ok, nonzero on error, 124 backstop |
 | `migrate` | **Operator only.** `manage.py migrate --noinput`; refuses unless `PYTHAGORAS_ALLOW_MIGRATE=yes`. Not in the controller allow-list, never run by `web` or `job-probe`. | 78 without opt-in |
 | anything else | rejected | 64 |
 
@@ -139,7 +139,7 @@ only `SECRET_KEY`, `DATABASE_URL`, `JOB_PROBE_BUDGET_SECONDS`, `PYTHAGORAS_ROLE`
 `PORT`. `outbox-once` receives `OUTBOX_FORWARDED_NAMES` (database, `RESEND_API_KEY`,
 `DEBUG`, `DEFAULT_FROM_EMAIL`, `EMAIL_REPLY_TO`, `EMAIL_IDEMPOTENCY_NAMESPACE`,
 `RESEND_TIMEOUT_SECONDS`, `OUTBOX_REQUESTS_PER_SECOND`,
-`AUTOMATION_*`) plus `OUTBOX_BUDGET_SECONDS`, `PYTHAGORAS_ROLE`, `PORT`. Missing required secrets make the Worker answer `503 service_misconfigured`
+`AUTOMATION_*`, `EMAIL_TRANSPORT`, `FRONTEND_BASE_URL`) plus `OUTBOX_BUDGET_SECONDS`, `PYTHAGORAS_ROLE`, `PORT`. Missing required secrets make the Worker answer `503 service_misconfigured`
 and the cron tick skip, logging the missing **names** only.
 
 Deploy credentials (`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`) are separate,

@@ -25,6 +25,7 @@ export const OPTIONAL_WEB_SECRET_NAMES = [
   'RESEND_API_KEY',
   'R2_ACCESS_KEY_ID',
   'R2_SECRET_ACCESS_KEY',
+  'CLOUDFLARE_PURGE_API_TOKEN',
 ] as const;
 
 /** Non-secret Worker `vars` forwarded to the `web` role when defined. */
@@ -36,9 +37,17 @@ export const WEB_PLAIN_NAMES = [
   'TRUST_CLOUDFLARE_PROXY',
   'SECURE_SSL_REDIRECT',
   'WEB_CONCURRENCY',
+  'AUTH_REGISTER_RATE',
+  'AUTH_LOGIN_RATE',
+  'AUTH_REFRESH_RATE',
+  'AUTH_REFRESH_IP_RATE',
+  'EMAIL_TRANSPORT',
   'DEFAULT_FROM_EMAIL',
   'EMAIL_REPLY_TO',
+  'EMAIL_IDEMPOTENCY_NAMESPACE',
   'RESEND_TIMEOUT_SECONDS',
+  'WELCOME_EMAIL_TIMEOUT_SECONDS',
+  'FRONTEND_BASE_URL',
   'RESEND_REQUESTS_PER_SECOND',
   'RESEND_DAILY_REQUEST_BUDGET',
   'R2_ACCOUNT_ID',
@@ -49,6 +58,7 @@ export const WEB_PLAIN_NAMES = [
   'R2_UPLOAD_INTENT_TTL_SECONDS',
   'R2_PREVIEW_TTL_SECONDS',
   'R2_CORS_ALLOWED_ORIGINS',
+  'CLOUDFLARE_ZONE_ID',
   'AUTOMATION_TIMEZONE',
   'AUTOMATION_CATCH_UP_DAYS',
   'AUTOMATION_REMINDER_GRACE_SECONDS',
@@ -59,21 +69,39 @@ export const JOB_PROBE_FORWARDED_NAMES = ['SECRET_KEY', 'DATABASE_URL'] as const
 
 /**
  * Bounded broadcast outbox pass (COMM-02): `manage.py dawah_outbox --once`.
- * RELEASE-03 switches the Cron job from `job-probe` to this role.
+ * This is the role the one-minute Cron job starts by default.
  */
 export const OUTBOX_ROLE = 'outbox-once' as const;
 
-/** The outbox pass needs the database, the Resend key and the mail/automation settings only. */
+/** Roles the Cron job may run. `web` is never a job; `migrate` is never in the allow-list. */
+export const JOB_ROLES = [OUTBOX_ROLE, 'job-probe'] as const;
+export type JobRole = (typeof JOB_ROLES)[number];
+
+/**
+ * The Cron job's role, chosen by the operator through the non-secret `JOB_ROLE` var
+ * (never from request data). Unset means `outbox-once`; `job-probe` is for a first
+ * deploy check of database connectivity. Any other value returns undefined
+ * (misconfigured: the tick is skipped and the name is logged).
+ */
+export function jobRoleFor(env: EnvLike): JobRole | undefined {
+  const value = str(env, 'JOB_ROLE');
+  if (value === undefined) return OUTBOX_ROLE;
+  return (JOB_ROLES as readonly string[]).includes(value) ? (value as JobRole) : undefined;
+}
+
+/** The outbox pass needs the database, the Resend key, the mail/automation settings and the frontend URL for reminder links. */
 export const OUTBOX_FORWARDED_NAMES = [
   'SECRET_KEY',
   'DATABASE_URL',
   'RESEND_API_KEY',
   'DEBUG',
+  'EMAIL_TRANSPORT',
   'DEFAULT_FROM_EMAIL',
   'EMAIL_REPLY_TO',
   'EMAIL_IDEMPOTENCY_NAMESPACE',
   'RESEND_TIMEOUT_SECONDS',
   'OUTBOX_REQUESTS_PER_SECOND',
+  'FRONTEND_BASE_URL',
   'AUTOMATION_TIMEZONE',
   'AUTOMATION_CATCH_UP_DAYS',
   'AUTOMATION_REMINDER_GRACE_SECONDS',

@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { JobController, isTerminal, type RunRecord } from '../src/job-controller';
-import { containerEnvFor, JOB_BUDGET_SECONDS, JOB_KILL_GRACE_SECONDS } from '../src/config';
+import { containerEnvFor, jobRoleFor, JOB_BUDGET_SECONDS, JOB_KILL_GRACE_SECONDS } from '../src/config';
 import { makeLogger } from '../src/redact';
 import { Clock, LibraryFakeContainer, MemoryStore } from './helpers';
 
 const SECRETS = { SECRET_KEY: 'sk-very-secret-value', DATABASE_URL: 'postgresql://u:pw-secret@db.example/app' };
 const OVERDUE_MS = (JOB_BUDGET_SECONDS + JOB_KILL_GRACE_SECONDS) * 1000;
 
-function setup(env: Record<string, unknown> = SECRETS) {
+// Most tests pin the probe role; the default (outbox-once) is covered below.
+function setup(env: Record<string, unknown> = { ...SECRETS, JOB_ROLE: 'job-probe' }) {
   const clock = new Clock();
   const container = new LibraryFakeContainer(clock);
   const store = new MemoryStore();
@@ -17,13 +18,36 @@ function setup(env: Record<string, unknown> = SECRETS) {
     store,
     now: clock.now,
     log: makeLogger(() => Object.values(SECRETS), (line) => lines.push(line)),
-    envForJob: () => containerEnvFor('job-probe', env),
+    role: () => jobRoleFor(env),
+    envForJob: (role) => containerEnvFor(role, env),
     missingSecrets: () => ['SECRET_KEY', 'DATABASE_URL'].filter((n) => !env[n]),
   });
   const history = () => (store.data.get('job:history') as RunRecord[] | undefined) ?? [];
   const run = () => store.data.get('job:run') as RunRecord;
   return { clock, container, store, lines, controller, history, run, advance: (ms: number) => clock.advance(ms) };
 }
+
+describe('job role', () => {
+  it('starts outbox-once by default with only the outbox env', async () => {
+    const { container, controller, run } = setup({ ...SECRETS, RESEND_API_KEY: 're_x', ALLOWED_HOSTS: 'api.example.com' });
+    expect((await controller.tick()).outcome).toBe('started');
+    expect(container.starts[0].PYTHAGORAS_ROLE).toBe('outbox-once');
+    expect(container.starts[0].OUTBOX_BUDGET_SECONDS).toBe(String(JOB_BUDGET_SECONDS));
+    expect(container.starts[0].RESEND_API_KEY).toBe('re_x');
+    expect(container.starts[0]).not.toHaveProperty('ALLOWED_HOSTS');
+    expect(run().role).toBe('outbox-once');
+  });
+
+  it('refuses an unknown JOB_ROLE without starting anything and logs the name only', async () => {
+    for (const bad of ['web', 'migrate', 'sh -c id']) {
+      const { container, controller, lines } = setup({ ...SECRETS, JOB_ROLE: bad });
+      expect((await controller.tick()).outcome).toBe('misconfigured');
+      expect(container.starts).toHaveLength(0);
+      expect(lines.join('\n')).toContain('JOB_ROLE');
+      expect(lines.join('\n')).not.toContain(bad);
+    }
+  });
+});
 
 describe('start and overlap', () => {
   it('starts the fixed job-probe role exactly once with only database env', async () => {
