@@ -5,7 +5,8 @@
  *   - if the container is actually running -> ATTACH (no second start), force-stopping
  *     it first if it is older than budget + grace;
  *   - else reconcile the previous run from container state, then start the fixed
- *     `job-probe` role once and persist a run record BEFORE starting.
+ *     configured job role (`outbox-once` by default) once and persist a run record
+ *     BEFORE starting.
  *
  * This is coordination, NOT exactly-once correctness: ticks can be missed or
  * duplicated by the platform, and a coordinator restart can lose in-memory state.
@@ -20,7 +21,7 @@
  *   3. the current run is `running` (not `starting`, not already terminal).
  * Anything else is left for the next tick's reconciliation, never guessed as success.
  */
-import { JOB_BUDGET_SECONDS, JOB_KILL_GRACE_SECONDS, type Role } from './config';
+import { JOB_BUDGET_SECONDS, JOB_KILL_GRACE_SECONDS, type JobRole, type Role } from './config';
 import { errorName, type Logger } from './redact';
 
 export type ContainerStatus = 'running' | 'healthy' | 'stopping' | 'stopped' | 'stopped_with_code';
@@ -71,8 +72,10 @@ export interface JobControllerDeps {
   store: StorePort;
   now: () => number;
   log: Logger;
-  /** Returns the fixed env for the `job-probe` role. */
-  envForJob: () => Record<string, string>;
+  /** The operator-configured job role (undefined = misconfigured; never request data). */
+  role: () => JobRole | undefined;
+  /** Returns the fixed env for that role. */
+  envForJob: (role: JobRole) => Record<string, string>;
   /** Names (never values) of missing required secrets. */
   missingSecrets: () => string[];
 }
@@ -150,6 +153,11 @@ export class JobController {
       log('job_misconfigured', { missing: missing.join(',') }); // names only
       return { outcome: 'misconfigured' };
     }
+    const role = this.deps.role();
+    if (role === undefined) {
+      log('job_misconfigured', { invalid: 'JOB_ROLE' }); // name only
+      return { outcome: 'misconfigured' };
+    }
 
     const state = await container.getState();
     let run = await store.get<RunRecord>(RUN_KEY);
@@ -157,7 +165,7 @@ export class JobController {
     if (container.isRunning()) {
       const inProgress = !run || !isTerminal(run.status);
       if (!run) {
-        run = { id: this.newId(), role: 'job-probe', startedAt: Math.min(state.lastChange, now()), status: 'running' };
+        run = { id: this.newId(), role, startedAt: Math.min(state.lastChange, now()), status: 'running' };
         await store.put(RUN_KEY, run); // adopt an unrecorded active container, aged by its state
       }
       // Overdue check applies whenever the container is active, whatever the record says.
@@ -187,10 +195,10 @@ export class JobController {
       reconciled = status;
     }
 
-    const record: RunRecord = { id: this.newId(), role: 'job-probe', startedAt: now(), status: 'starting' };
+    const record: RunRecord = { id: this.newId(), role, startedAt: now(), status: 'starting' };
     await store.put(RUN_KEY, record);
     try {
-      await container.start({ envVars: this.deps.envForJob() });
+      await container.start({ envVars: this.deps.envForJob(role) });
     } catch (error) {
       await this.finish({ ...record, status: 'start_failed', exitCode: null, endedAt: now() });
       log('job_start_failed', { runId: record.id, error: errorName(error) });

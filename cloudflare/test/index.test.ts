@@ -183,7 +183,7 @@ describe('JobContainer', () => {
     const result = await instance.tick();
     expect(result.outcome).toBe('started');
     const options = spy.mock.calls[0][0] as { envVars: Record<string, string>; entrypoint?: unknown };
-    expect(options.envVars.PYTHAGORAS_ROLE).toBe('job-probe');
+    expect(options.envVars.PYTHAGORAS_ROLE).toBe('outbox-once');
     expect(options.entrypoint).toBeUndefined();
     expect(instance.tick.length).toBe(0);
   });

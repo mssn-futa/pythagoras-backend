@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   containerEnvFor,
   isAllowedRole,
+  jobRoleFor,
   missingRequiredSecrets,
   OUTBOX_ROLE,
   ROLES,
@@ -17,6 +18,15 @@ describe('role allow-list', () => {
       expect(isAllowedRole(bad)).toBe(false);
     }
     expect(() => containerEnvFor('migrate' as Role, {})).toThrow();
+  });
+});
+
+describe('job role selection', () => {
+  it('defaults to outbox-once, allows job-probe, rejects everything else', () => {
+    expect(jobRoleFor({})).toBe('outbox-once');
+    expect(jobRoleFor({ JOB_ROLE: '' })).toBe('outbox-once');
+    expect(jobRoleFor({ JOB_ROLE: 'job-probe' })).toBe('job-probe');
+    for (const bad of ['web', 'migrate', 'OUTBOX-ONCE', 'sh']) expect(jobRoleFor({ JOB_ROLE: bad })).toBeUndefined();
   });
 });
 
@@ -37,6 +47,17 @@ describe('container env', () => {
     expect(out.RESEND_API_KEY).toBe('re_secret');
     expect(out).not.toHaveProperty('WEB');
     expect(out).not.toHaveProperty('UNRELATED_BINDING');
+  });
+
+  it('web receives the mail, frontend-link and throttle settings', () => {
+    const extra = {
+      EMAIL_IDEMPOTENCY_NAMESPACE: 'staging',
+      FRONTEND_BASE_URL: 'https://app.example.com',
+      AUTH_LOGIN_RATE: '20/min',
+      EMAIL_TRANSPORT: 'resend',
+      CLOUDFLARE_PURGE_API_TOKEN: 'purge_secret',
+    };
+    expect(containerEnvFor('web', { ...env, ...extra })).toMatchObject(extra);
   });
 
   it('job-probe never receives optional provider secrets or web config', () => {
@@ -66,6 +87,9 @@ describe('container env', () => {
     expect(out).not.toHaveProperty('TRUST_CLOUDFLARE_PROXY');
     expect(out).not.toHaveProperty('R2_SECRET_ACCESS_KEY');
     expect(out).not.toHaveProperty('JOB_PROBE_BUDGET_SECONDS');
+    expect(containerEnvFor('outbox-once', { ...env, FRONTEND_BASE_URL: 'https://app.example.com' }).FRONTEND_BASE_URL).toBe(
+      'https://app.example.com',
+    );
     expect(out).not.toHaveProperty('UNRELATED_BINDING');
   });
 

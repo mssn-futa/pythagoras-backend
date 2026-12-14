@@ -10,6 +10,8 @@
   "observability": { "enabled": true },
 
   // One-minute UTC Cron Trigger -> JobContainer.tick() (never a public HTTP endpoint).
+  // The job runs `outbox-once` (broadcasts + automations) unless the var JOB_ROLE is
+  // set to `job-probe` (database/TLS check for a first deploy).
   "triggers": { "crons": ["* * * * *"] },
 
   "durable_objects": {
@@ -49,7 +51,11 @@
     "DEBUG": "false",
     "TRUST_CLOUDFLARE_PROXY": "true",
     "SECURE_SSL_REDIRECT": "true",
-    "WEB_CONCURRENCY": "2"
+    "WEB_CONCURRENCY": "2",
+    "FRONTEND_BASE_URL": "https://app.staging.invalid",
+    "DEFAULT_FROM_EMAIL": "Pythagoras <noreply@staging.invalid>",
+    "EMAIL_IDEMPOTENCY_NAMESPACE": "staging",
+    "AUTOMATION_TIMEZONE": "Africa/Lagos"
   },
 
   // Names only. Values: `wrangler secret put <NAME>` (or `secret bulk`). Never committed.

@@ -17,6 +17,7 @@ import {
   WEB_INSTANCE_NAME,
   WEB_PORT,
   containerEnvFor,
+  jobRoleFor,
   missingRequiredSecrets,
   secretValues,
   type EnvLike,
@@ -139,7 +140,8 @@ export class JobContainer extends Container<Env> {
       },
       now: Date.now,
       log: this.log,
-      envForJob: () => containerEnvFor('job-probe', env),
+      role: () => jobRoleFor(env),
+      envForJob: (role) => containerEnvFor(role, env),
       missingSecrets: () => missingRequiredSecrets(env),
     });
   }
